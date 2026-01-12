@@ -2,7 +2,9 @@
 
 #include <array>
 #include <concepts>
+#include <condition_variable>
 #include <cstddef>
+#include <mutex>
 #include <thread>
 #include <type_traits>
 #include <utility>
@@ -72,13 +74,43 @@ public:
   CellularAutomaton(const std::array<std::size_t, D>& extents, std::size_t n_threads, Rule rule = {})
       : extents_(extents)
       , n_threads_(n_threads)
-      , rule_(rule) {
+      , rule_(rule)
+      , generation_(0)
+      , completed_threads_(0) {
     std::size_t total_size = 1;
     for (std::size_t extent : extents) {
       total_size *= extent;
     }
     current_grid_.resize(total_size);
     next_grid_.resize(total_size);
+
+    std::size_t n_workers = std::min(n_threads_, total_size);
+    threads_.reserve(n_workers);
+
+    std::size_t base_chunk_size = total_size / n_workers;
+    std::size_t threads_with_extra = total_size % n_workers;
+    std::size_t start = 0;
+
+    for (std::size_t t = 0; t < n_workers; ++t) {
+      std::size_t chunk_size = base_chunk_size;
+      if (t < threads_with_extra) {
+        chunk_size += 1;
+      }
+      std::size_t end = start + chunk_size;
+
+      threads_.emplace_back([this, start, end](std::stop_token stoken) {
+        worker_thread(stoken, start, end);
+      });
+
+      start = end;
+    }
+  }
+
+  ~CellularAutomaton() {
+    for (auto& thread : threads_) {
+      thread.request_stop();
+    }
+    cv_workers_.notify_all();
   }
 
   CellularAutomaton(const CellularAutomaton&) = delete;
@@ -93,33 +125,51 @@ public:
   }
 
   void step() {
-    std::vector<std::thread> threads;
-    std::size_t total_cells = current_grid_.size();
-    std::size_t n_threads = std::min(n_threads_, total_cells);
-    threads.reserve(n_threads);
-    std::size_t base_chunk_size = total_cells / n_threads;
-    std::size_t threads_with_extra = total_cells % n_threads;
-    std::size_t start = 0;
-    for (std::size_t t = 0; t < n_threads; ++t) {
-      std::size_t chunk_size = base_chunk_size;
-      if (t < threads_with_extra) {
-        chunk_size += 1;
-      }
-      std::size_t end = start + chunk_size;
-      threads.emplace_back([this, start, end]() {
-        this->process_range(start, end);
-      });
-      start = end;
+    {
+      std::unique_lock<std::mutex> lock(mutex_);
+      completed_threads_ = 0;
+      ++generation_;
     }
+    cv_workers_.notify_all();
 
-    for (std::thread& thread : threads) {
-      thread.join();
+    {
+      std::unique_lock<std::mutex> lock(mutex_);
+      cv_main_.wait(lock, [this]() {
+        return completed_threads_ == threads_.size();
+      });
     }
 
     std::swap(current_grid_, next_grid_);
   }
 
 private:
+  void worker_thread(std::stop_token stoken, std::size_t start, std::size_t end) {
+    std::size_t local_generation = 0;
+
+    while (!stoken.stop_requested()) {
+      std::unique_lock<std::mutex> lock(mutex_);
+      cv_workers_.wait(lock, [this, local_generation, &stoken]() {
+        return generation_ > local_generation || stoken.stop_requested();
+      });
+
+      if (stoken.stop_requested()) {
+        return;
+      }
+
+      local_generation = generation_;
+
+      lock.unlock();
+
+      process_range(start, end);
+
+      lock.lock();
+      ++completed_threads_;
+      lock.unlock();
+
+      cv_main_.notify_one();
+    }
+  }
+
   void process_range(std::size_t start, std::size_t end) {
     GridView<const State, D> old_grid(current_grid_.data(), extents_);
 
@@ -149,6 +199,13 @@ private:
   Rule rule_;
   GridType current_grid_;
   GridType next_grid_;
+
+  std::vector<std::jthread> threads_;
+  std::mutex mutex_;
+  std::condition_variable cv_workers_;
+  std::condition_variable cv_main_;
+  std::size_t generation_;
+  std::size_t completed_threads_;
 };
 
 } // namespace ct
