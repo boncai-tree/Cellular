@@ -110,7 +110,10 @@ public:
     for (auto& thread : threads_) {
       thread.request_stop();
     }
-    cv_workers_.notify_all();
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      cv_workers_.notify_all();
+    }
   }
 
   CellularAutomaton(const CellularAutomaton&) = delete;
