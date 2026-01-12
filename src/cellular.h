@@ -56,7 +56,7 @@ private:
 template <typename Rule, typename State, std::size_t D, std::size_t... Is>
 constexpr bool is_valid_rule_helper(std::index_sequence<Is...>) {
   return requires (Rule rule, GridView<const State, D> grid) {
-    { rule(grid, (Is, std::declval<std::size_t>())...) } -> std::convertible_to<State>;
+    { rule(grid, Is...) } -> std::same_as<State>;
   };
 }
 
@@ -112,7 +112,7 @@ public:
       start = end;
     }
 
-    for (auto& thread : threads) {
+    for (std::thread& thread : threads) {
       thread.join();
     }
 
