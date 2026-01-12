@@ -200,12 +200,12 @@ private:
   GridType current_grid_;
   GridType next_grid_;
 
-  std::vector<std::jthread> threads_;
   std::mutex mutex_;
   std::condition_variable cv_workers_;
   std::condition_variable cv_main_;
   std::size_t generation_;
   std::size_t completed_threads_;
+  std::vector<std::jthread> threads_;
 };
 
 } // namespace ct
