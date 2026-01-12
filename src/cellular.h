@@ -4,6 +4,7 @@
 #include <concepts>
 #include <condition_variable>
 #include <cstddef>
+#include <functional>
 #include <mutex>
 #include <thread>
 #include <type_traits>
@@ -58,7 +59,7 @@ private:
 template <typename Rule, typename State, std::size_t D, std::size_t... Is>
 constexpr bool is_valid_rule_helper(std::index_sequence<Is...>) {
   return requires (Rule rule, GridView<const State, D> grid) {
-    { rule(grid, Is...) } -> std::same_as<State>;
+    { std::invoke(rule, grid, Is...) } -> std::same_as<State>;
   };
 }
 
@@ -74,7 +75,7 @@ public:
   CellularAutomaton(const std::array<std::size_t, D>& extents, std::size_t n_threads, Rule rule = {})
       : extents_(extents)
       , n_threads_(n_threads)
-      , rule_(rule)
+      , rule_(std::move(rule))
       , generation_(0)
       , completed_threads_(0) {
     std::size_t total_size = 1;
@@ -129,7 +130,7 @@ public:
 
   void step() {
     {
-      std::unique_lock<std::mutex> lock(mutex_);
+      std::lock_guard<std::mutex> lock(mutex_);
       completed_threads_ = 0;
       ++generation_;
     }
