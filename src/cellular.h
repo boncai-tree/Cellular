@@ -132,12 +132,11 @@ public:
     }
     cv_workers_.notify_all();
 
-    {
-      std::unique_lock<std::mutex> lock(mutex_);
-      cv_main_.wait(lock, [this]() {
-        return completed_threads_ == threads_.size();
-      });
-    }
+    std::unique_lock<std::mutex> lock(mutex_);
+    cv_main_.wait(lock, [this]() {
+      return completed_threads_ == threads_.size();
+    });
+    lock.unlock();
 
     std::swap(current_grid_, next_grid_);
   }
@@ -146,7 +145,7 @@ private:
   void worker_thread(std::stop_token stoken, std::size_t start, std::size_t end) {
     std::size_t local_generation = 0;
 
-    while (!stoken.stop_requested()) {
+    while (true) {
       std::unique_lock<std::mutex> lock(mutex_);
       cv_workers_.wait(lock, [this, local_generation, &stoken]() {
         return generation_ > local_generation || stoken.stop_requested();
@@ -157,16 +156,15 @@ private:
       }
 
       local_generation = generation_;
-
       lock.unlock();
 
       process_range(start, end);
 
-      lock.lock();
-      ++completed_threads_;
-      lock.unlock();
-
-      cv_main_.notify_one();
+      {
+        std::lock_guard<std::mutex> guard(mutex_);
+        ++completed_threads_;
+      }
+      cv_main_.notify_all();
     }
   }
 
