@@ -28,13 +28,13 @@ public:
     return extents_[dim];
   }
 
-  State& operator[](const std::array<std::size_t, D>& indices) const noexcept {
+  State& operator[](const std::array<std::size_t, D>& indices) const volatile noexcept {
     return data_[compute_index(indices)];
   }
 
   template <typename... Indices>
     requires (sizeof...(Indices) == D)
-  State& operator[](Indices... indices) const noexcept {
+  State& operator[](Indices... indices) const volatile noexcept {
     return (*this)[std::array<std::size_t, D>{static_cast<std::size_t>(indices)...}];
   }
 
